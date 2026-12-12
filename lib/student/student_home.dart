@@ -1,127 +1,213 @@
 import 'package:flutter/material.dart';
-
+import 'package:latlong2/latlong.dart';
+import 'package:darb/app_colors.dart';
+import 'package:darb/bus_core.dart';
 import 'student_map_screen.dart';
-import 'student_search.dart';
 import 'student_notifications.dart';
 import 'student_profile.dart';
+import 'student_search.dart';
 
 class StudentHome extends StatefulWidget {
-  const StudentHome({super.key});
+  const StudentHome({
+    super.key,
+    this.studentName,
+    this.contact,
+    this.stops = const <BusStop>[],
+    this.route,
+    this.returnRoute,
+    this.busPosition,
+    this.busReturning = false,
+    this.notifications = const <StudentNotification>[],
+    this.onNotificationTap,
+    this.onLogout,
+    this.onDeleteAccount,
+  });
+
+  final String? studentName;
+  final String? contact;
+
+  /// Stops of the line in OUTBOUND order (from the backend).
+  final List<BusStop> stops;
+
+  /// Outbound route (from the backend).
+  final BackendRoute? route;
+
+  /// Return route (from the backend). When null, [route] is used reversed.
+  final BackendRoute? returnRoute;
+
+  /// Live bus position (from the backend). Null when no bus is on a trip.
+  final LatLng? busPosition;
+
+  /// True when the bus is currently on its return trip.
+  final bool busReturning;
+
+  final List<StudentNotification> notifications;
+  final ValueChanged<StudentNotification>? onNotificationTap;
+  final VoidCallback? onLogout;
+
+  /// Asks the backend to delete the account. Return true on success.
+  final Future<bool> Function()? onDeleteAccount;
 
   @override
   State<StudentHome> createState() => _StudentHomeState();
 }
 
 class _StudentHomeState extends State<StudentHome> {
-  int selectedIndex = 0;
+  static const int _mapTab = 1;
+  static const int _searchTab = 2;
+  static const int _alertsTab = 3;
 
-  static const navy = Color(0xFF101D36);
-  static const blue = Color(0xFF2878E8);
-  static const orange = Color(0xFFFF9638);
-  static const background = Color(0xFFF1F5FC);
+  static const List<String> _titles = <String>[
+    'DARB',
+    'Live Map',
+    'Find a Trip',
+    'Notifications',
+    'My Profile',
+  ];
 
-  void openTab(int index) {
-    setState(() => selectedIndex = index);
+  int _selectedIndex = 0;
+  String? _focusStopId;
+
+  void _openTab(int index) => setState(() => _selectedIndex = index);
+
+  void _showOnMap(BusStop from, BusStop to) {
+    setState(() {
+      _focusStopId = from.id;
+      _selectedIndex = _mapTab;
+    });
+  }
+
+  String get _firstName {
+    final String name = (widget.studentName ?? '').trim();
+    if (name.isEmpty) return 'Student';
+    return name.split(' ').first;
   }
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
+    final List<Widget> pages = <Widget>[
       _HomeContent(
-        onMap: () => openTab(1),
-        onSearch: () => openTab(2),
-        onAlerts: () => openTab(3),
+        firstName: _firstName,
+        busLive: widget.busPosition != null,
+        onMap: () => _openTab(_mapTab),
+        onSearch: () => _openTab(_searchTab),
+        onAlerts: () => _openTab(_alertsTab),
       ),
-      const StudentMapScreen(),
-      const StudentSearchScreen(),
-      const StudentNotificationsScreen(),
-      const StudentProfileScreen(),
+      StudentMapScreen(
+        stops: widget.stops,
+        route: widget.route,
+        returnRoute: widget.returnRoute,
+        busPosition: widget.busPosition,
+        returning: widget.busReturning,
+        selectedStopId: _focusStopId,
+        isActive: _selectedIndex == _mapTab,
+        onStopSelected: (BusStop stop) =>
+            setState(() => _focusStopId = stop.id),
+      ),
+      StudentSearchScreen(stops: widget.stops, onShowOnMap: _showOnMap),
+      StudentNotificationsScreen(
+        notifications: widget.notifications,
+        onTap: widget.onNotificationTap,
+      ),
+      StudentProfileScreen(
+        fullName: widget.studentName,
+        contact: widget.contact,
+        onLogout: widget.onLogout,
+        onDeleteAccount: widget.onDeleteAccount,
+      ),
     ];
 
-    const titles = [
-      'DARB',
-      'Explore Map',
-      'Find a Trip',
-      'Alerts',
-      'My Profile',
-    ];
+    final int unread = widget.notifications
+        .where((StudentNotification n) => !n.isRead)
+        .length;
 
     return Scaffold(
-      backgroundColor: background,
-
+      backgroundColor: AppColors.background,
       appBar: AppBar(
-        backgroundColor: navy,
-        foregroundColor: Colors.white,
+        backgroundColor: AppColors.navy,
+        foregroundColor: AppColors.white,
         elevation: 0,
+        automaticallyImplyLeading: false,
+        titleSpacing: 18,
         title: Row(
-          children: [
+          children: <Widget>[
             Container(
-              width: 37,
-              height: 37,
+              width: 39,
+              height: 39,
               decoration: BoxDecoration(
-                color: orange,
-                borderRadius: BorderRadius.circular(11),
+                color: AppColors.orange,
+                borderRadius: BorderRadius.circular(12),
               ),
               child: const Icon(
                 Icons.directions_bus_rounded,
-                color: navy,
-                size: 23,
+                color: AppColors.navy,
+                size: 24,
               ),
             ),
             const SizedBox(width: 11),
             Text(
-              titles[selectedIndex],
+              _titles[_selectedIndex],
               style: const TextStyle(
                 fontWeight: FontWeight.w900,
-                fontSize: 21,
-                letterSpacing: 0.5,
+                fontSize: 20,
+                letterSpacing: 0.3,
               ),
             ),
           ],
         ),
-        actions: [
+        actions: <Widget>[
           IconButton(
-            onPressed: () => openTab(3),
-            icon: const Icon(Icons.notifications_none_rounded),
+            tooltip: 'Notifications',
+            onPressed: () => _openTab(_alertsTab),
+            icon: Badge(
+              isLabelVisible: unread > 0,
+              backgroundColor: AppColors.orange,
+              label: Text('$unread'),
+              child: const Icon(Icons.notifications_none_rounded, size: 25),
+            ),
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: 7),
         ],
       ),
-
-      body: IndexedStack(index: selectedIndex, children: pages),
-
+      body: IndexedStack(index: _selectedIndex, children: pages),
       bottomNavigationBar: NavigationBar(
-        height: 70,
-        backgroundColor: Colors.white,
-        indicatorColor: const Color(0xFFE6F0FF),
+        height: 72,
+        backgroundColor: AppColors.white,
+        indicatorColor: AppColors.surfaceTint,
         elevation: 8,
-        selectedIndex: selectedIndex,
-        onDestinationSelected: openTab,
+        selectedIndex: _selectedIndex,
+        onDestinationSelected: _openTab,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        destinations: const [
+        destinations: const <NavigationDestination>[
           NavigationDestination(
             icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home_rounded, color: blue),
+            selectedIcon: Icon(Icons.home_rounded, color: AppColors.navy),
             label: 'Home',
           ),
           NavigationDestination(
             icon: Icon(Icons.map_outlined),
-            selectedIcon: Icon(Icons.map_rounded, color: blue),
+            selectedIcon: Icon(Icons.map_rounded, color: AppColors.navy),
             label: 'Map',
           ),
           NavigationDestination(
             icon: Icon(Icons.search_rounded),
-            selectedIcon: Icon(Icons.search_rounded, color: blue),
+            selectedIcon: Icon(
+              Icons.manage_search_rounded,
+              color: AppColors.navy,
+            ),
             label: 'Search',
           ),
           NavigationDestination(
             icon: Icon(Icons.notifications_none_rounded),
-            selectedIcon: Icon(Icons.notifications_active_rounded, color: blue),
+            selectedIcon: Icon(
+              Icons.notifications_active_rounded,
+              color: AppColors.navy,
+            ),
             label: 'Alerts',
           ),
           NavigationDestination(
             icon: Icon(Icons.person_outline_rounded),
-            selectedIcon: Icon(Icons.person_rounded, color: blue),
+            selectedIcon: Icon(Icons.person_rounded, color: AppColors.navy),
             label: 'Profile',
           ),
         ],
@@ -130,24 +216,24 @@ class _StudentHomeState extends State<StudentHome> {
   }
 }
 
-// =====================================================
-// HOME CONTENT
-// =====================================================
+// ======================================================
+// HOME TAB
+// ======================================================
 
 class _HomeContent extends StatelessWidget {
-  final VoidCallback onMap;
-  final VoidCallback onSearch;
-  final VoidCallback onAlerts;
-
   const _HomeContent({
+    required this.firstName,
+    required this.busLive,
     required this.onMap,
     required this.onSearch,
     required this.onAlerts,
   });
 
-  static const navy = Color(0xFF101D36);
-  static const blue = Color(0xFF2878E8);
-  static const orange = Color(0xFFFF9638);
+  final String firstName;
+  final bool busLive;
+  final VoidCallback onMap;
+  final VoidCallback onSearch;
+  final VoidCallback onAlerts;
 
   @override
   Widget build(BuildContext context) {
@@ -156,149 +242,60 @@ class _HomeContent extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 23, 20, 28),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // GREETING
-          const Text(
-            'Hello, Student!',
-            style: TextStyle(
+        children: <Widget>[
+          Text(
+            'Hello, $firstName!',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
               fontSize: 27,
               fontWeight: FontWeight.w900,
-              color: navy,
+              color: AppColors.navy,
               letterSpacing: -0.7,
             ),
           ),
-
           const SizedBox(height: 6),
-
           const Text(
             'Your next journey is just a tap away.',
             style: TextStyle(
               fontSize: 14,
-              color: Color(0xFF78869B),
+              color: AppColors.textSecondary,
               fontWeight: FontWeight.w500,
             ),
           ),
-
-          const SizedBox(height: 24),
-
-          // HERO SECTION
-          _buildHero(context),
-
-          const SizedBox(height: 23),
-
-          // SEARCH SECTION
+          const SizedBox(height: 22),
+          _buildLiveCard(),
+          const SizedBox(height: 22),
+          _buildHero(),
+          const SizedBox(height: 22),
           _buildSearch(),
-
-          const SizedBox(height: 29),
-
-          // QUICK ACCESS
+          const SizedBox(height: 26),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Explore DARB',
-                style: TextStyle(
-                  color: navy,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-
-              TextButton(
-                onPressed: onMap,
-                child: const Text(
-                  'View map →',
-                  style: TextStyle(color: blue, fontWeight: FontWeight.w800),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 10),
-
-          Row(
-            children: [
+            children: <Widget>[
               Expanded(
                 child: _featureCard(
                   icon: Icons.map_rounded,
-                  title: 'Explore Map',
-                  subtitle: 'Discover routes',
-                  color: blue,
+                  title: 'Live Map',
+                  subtitle: 'Follow your bus',
+                  color: AppColors.lightBlue,
+                  background: AppColors.surfaceTint,
                   onTap: onMap,
                 ),
               ),
-
               const SizedBox(width: 13),
-
               Expanded(
                 child: _featureCard(
                   icon: Icons.notifications_active_rounded,
                   title: 'Alerts',
                   subtitle: 'Stay informed',
-                  color: orange,
+                  color: AppColors.orange,
+                  background: const Color(0xFFFFF0E3),
                   onTap: onAlerts,
                 ),
               ),
             ],
           ),
-
-          const SizedBox(height: 23),
-
-          // BOTTOM BANNER
-          Container(
-            padding: const EdgeInsets.all(17),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE7F0FF),
-              borderRadius: BorderRadius.circular(19),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 45,
-                  height: 45,
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: const Icon(Icons.route_rounded, color: blue, size: 25),
-                ),
-
-                const SizedBox(width: 13),
-
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Plan your next trip',
-                        style: TextStyle(
-                          color: navy,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 14,
-                        ),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'Find the route that suits you.',
-                        style: TextStyle(
-                          color: Color(0xFF667994),
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                IconButton(
-                  onPressed: onSearch,
-                  icon: const Icon(Icons.arrow_forward_rounded, color: blue),
-                ),
-              ],
-            ),
-          ),
-
-          const SizedBox(height: 27),
-
+          const SizedBox(height: 26),
           Center(
             child: Text(
               'DARB  •  Your way, your journey.',
@@ -315,32 +312,103 @@ class _HomeContent extends StatelessWidget {
     );
   }
 
-  // ===================================================
-  // HERO CARD
-  // ===================================================
+  Widget _buildLiveCard() {
+    return Material(
+      color: AppColors.white,
+      borderRadius: BorderRadius.circular(20),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onMap,
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: busLive
+                  ? AppColors.orange.withValues(alpha: 0.5)
+                  : AppColors.border,
+            ),
+          ),
+          child: Row(
+            children: <Widget>[
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: busLive
+                      ? AppColors.orange.withValues(alpha: 0.14)
+                      : AppColors.surfaceTint,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(
+                  Icons.directions_bus_rounded,
+                  color: busLive ? AppColors.orange : AppColors.lightBlue,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      busLive ? 'A bus is on the road' : 'No bus on a trip',
+                      style: const TextStyle(
+                        color: AppColors.navy,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      busLive
+                          ? 'Tap to follow it live on the map.'
+                          : 'Live tracking starts when a driver begins a trip.',
+                      style: const TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Icon(
+                Icons.arrow_forward_rounded,
+                color: AppColors.lightBlue,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
-  Widget _buildHero(BuildContext context) {
+  Widget _buildHero() {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(23),
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF101D36), Color(0xFF174B87), Color(0xFF2878E8)],
+          colors: <Color>[
+            AppColors.navy,
+            AppColors.navyMid,
+            AppColors.lightBlue,
+          ],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
         borderRadius: BorderRadius.circular(26),
-        boxShadow: [
+        boxShadow: <BoxShadow>[
           BoxShadow(
-            color: blue.withOpacity(0.23),
+            color: AppColors.lightBlue.withValues(alpha: 0.22),
             blurRadius: 22,
             offset: const Offset(0, 10),
           ),
         ],
       ),
       child: Stack(
-        children: [
+        children: <Widget>[
           Positioned(
             right: -35,
             top: -35,
@@ -349,11 +417,10 @@ class _HomeContent extends StatelessWidget {
               height: 175,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: Colors.white.withOpacity(0.07),
+                color: AppColors.white.withValues(alpha: 0.07),
               ),
             ),
           ),
-
           Positioned(
             right: 20,
             bottom: -65,
@@ -362,24 +429,23 @@ class _HomeContent extends StatelessWidget {
               height: 135,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: orange.withOpacity(0.13),
+                color: AppColors.orange.withValues(alpha: 0.13),
               ),
             ),
           ),
-
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+            children: <Widget>[
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
+                children: <Widget>[
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 7,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white.withOpacity(0.12),
+                      color: AppColors.white.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(30),
                     ),
                     child: const Text(
@@ -392,51 +458,43 @@ class _HomeContent extends StatelessWidget {
                       ),
                     ),
                   ),
-
                   const Icon(
                     Icons.directions_bus_rounded,
-                    color: orange,
-                    size: 35,
+                    color: AppColors.orange,
+                    size: 37,
                   ),
                 ],
               ),
-
               const SizedBox(height: 25),
-
               const Text(
                 'Move smarter.',
                 style: TextStyle(
-                  color: Colors.white,
+                  color: AppColors.white,
                   fontSize: 28,
                   fontWeight: FontWeight.w900,
                   letterSpacing: -0.7,
                 ),
               ),
-
               const Text(
                 'Explore more.',
                 style: TextStyle(
-                  color: Color(0xFFFFA34D),
+                  color: AppColors.orange,
                   fontSize: 28,
                   fontWeight: FontWeight.w900,
                   letterSpacing: -0.7,
                 ),
               ),
-
               const SizedBox(height: 10),
-
               const Text(
                 'Discover your way around Béchar.',
                 style: TextStyle(color: Color(0xFFD7E7FC), fontSize: 13),
               ),
-
               const SizedBox(height: 24),
-
               ElevatedButton(
                 onPressed: onMap,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: orange,
-                  foregroundColor: navy,
+                  backgroundColor: AppColors.orange,
+                  foregroundColor: AppColors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 19,
@@ -448,9 +506,9 @@ class _HomeContent extends StatelessWidget {
                 ),
                 child: const Row(
                   mainAxisSize: MainAxisSize.min,
-                  children: [
+                  children: <Widget>[
                     Text(
-                      'Explore the map',
+                      'Open the live map',
                       style: TextStyle(
                         fontWeight: FontWeight.w900,
                         fontSize: 13,
@@ -468,93 +526,98 @@ class _HomeContent extends StatelessWidget {
     );
   }
 
-  // ===================================================
-  // SEARCH CARD
-  // ===================================================
-
   Widget _buildSearch() {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: AppColors.white,
         borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0xFFE8EEF7)),
-        boxShadow: [
+        border: Border.all(color: AppColors.border),
+        boxShadow: <BoxShadow>[
           BoxShadow(
-            color: navy.withOpacity(0.035),
-            blurRadius: 14,
+            color: AppColors.navy.withValues(alpha: 0.045),
+            blurRadius: 15,
             offset: const Offset(0, 5),
           ),
         ],
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
+        children: <Widget>[
           const Text(
             'Where to next?',
             style: TextStyle(
-              color: navy,
+              color: AppColors.navy,
               fontSize: 18,
               fontWeight: FontWeight.w900,
             ),
           ),
-
           const SizedBox(height: 6),
-
           const Text(
-            'Find your destination in just a few steps.',
-            style: TextStyle(color: Color(0xFF8995A7), fontSize: 12),
+            'Pick your stops in just a few taps.',
+            style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
           ),
-
           const SizedBox(height: 16),
-
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5FC),
+          Material(
+            color: AppColors.background,
+            borderRadius: BorderRadius.circular(13),
+            child: InkWell(
+              onTap: onSearch,
               borderRadius: BorderRadius.circular(13),
-              border: Border.all(color: const Color(0xFFE5ECF6)),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.search_rounded, color: blue, size: 23),
-                SizedBox(width: 11),
-                Expanded(
-                  child: Text(
-                    'Search your destination...',
-                    style: TextStyle(color: Color(0xFF8592A5), fontSize: 13),
-                  ),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 15,
                 ),
-                Icon(Icons.arrow_forward_ios_rounded, color: blue, size: 15),
-              ],
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(13),
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: const Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.search_rounded,
+                      color: AppColors.lightBlue,
+                      size: 23,
+                    ),
+                    SizedBox(width: 11),
+                    Expanded(
+                      child: Text(
+                        'Search your destination...',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      color: AppColors.lightBlue,
+                      size: 15,
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-
           const SizedBox(height: 13),
-
           SizedBox(
             width: double.infinity,
             height: 48,
-            child: ElevatedButton(
+            child: ElevatedButton.icon(
               onPressed: onSearch,
               style: ElevatedButton.styleFrom(
-                backgroundColor: blue,
-                foregroundColor: Colors.white,
+                backgroundColor: AppColors.navy,
+                foregroundColor: AppColors.white,
                 elevation: 0,
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(13),
                 ),
               ),
-              child: const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.travel_explore_rounded, size: 19),
-                  SizedBox(width: 9),
-                  Text(
-                    'Find a trip',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
-                  ),
-                ],
+              icon: const Icon(Icons.travel_explore_rounded, size: 19),
+              label: const Text(
+                'Find a trip',
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w900),
               ),
             ),
           ),
@@ -563,19 +626,16 @@ class _HomeContent extends StatelessWidget {
     );
   }
 
-  // ===================================================
-  // FEATURE CARD
-  // ===================================================
-
   Widget _featureCard({
     required IconData icon,
     required String title,
     required String subtitle,
     required Color color,
+    required Color background,
     required VoidCallback onTap,
   }) {
     return Material(
-      color: Colors.white,
+      color: AppColors.white,
       borderRadius: BorderRadius.circular(20),
       child: InkWell(
         onTap: onTap,
@@ -584,45 +644,39 @@ class _HomeContent extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFE8EEF6)),
+            border: Border.all(color: AppColors.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+            children: <Widget>[
               Container(
                 width: 47,
                 height: 47,
                 decoration: BoxDecoration(
-                  color: color.withOpacity(0.12),
+                  color: background,
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(icon, color: color, size: 25),
               ),
-
               const SizedBox(height: 17),
-
               Text(
                 title,
                 style: const TextStyle(
-                  color: navy,
+                  color: AppColors.navy,
                   fontWeight: FontWeight.w900,
                   fontSize: 14,
                 ),
               ),
-
               const SizedBox(height: 5),
-
               Text(
                 subtitle,
                 style: const TextStyle(
-                  color: Color(0xFF8995A7),
+                  color: AppColors.textSecondary,
                   fontSize: 11,
                   height: 1.4,
                 ),
               ),
-
               const SizedBox(height: 13),
-
               Icon(Icons.arrow_forward_rounded, color: color, size: 20),
             ],
           ),

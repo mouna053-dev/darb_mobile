@@ -1,77 +1,268 @@
+import 'package:darb/driver/driver_home.dart';
 import 'package:darb/student/student_home.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:darb/app_colors.dart';
 
 enum UserRole { student, driver }
 
-class AuthScreen extends StatefulWidget {
-  final UserRole role;
+class AuthData {
+  const AuthData({
+    required this.role,
+    required this.fullName,
+    required this.contact,
+    this.vehicleRegistration,
+    this.driverCode,
+    this.password,
+  });
 
-  const AuthScreen({super.key, required this.role});
+  final UserRole role;
+  final String fullName;
+  final String contact;
+  final String? vehicleRegistration;
+  final String? driverCode;
+  final String? password;
+}
+
+typedef AuthSubmit = Future<String?> Function(AuthData data);
+
+class AuthScreen extends StatefulWidget {
+  const AuthScreen({super.key, required this.role, this.onSubmit});
+
+  final UserRole role;
+  final AuthSubmit? onSubmit;
 
   @override
   State<AuthScreen> createState() => _AuthScreenState();
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  final _formKey = GlobalKey<FormState>();
+  // Test mode works only in Debug builds.
+  static const bool _testLoginMode = kDebugMode;
 
-  final _nameController = TextEditingController();
-  final _identifierController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _licenseController = TextEditingController();
-  final _vehicleController = TextEditingController();
+  static final RegExp _emailPattern = RegExp(
+    r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$',
+  );
 
-  bool obscurePassword = true;
-  bool isLoading = false;
+  static final RegExp _phonePattern = RegExp(r'^\+?[0-9 ]{8,15}$');
 
-  static const Color navy = Color(0xFF101D35);
-  static const Color orange = Color(0xFFFF8A24);
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
-  bool get isDriver => widget.role == UserRole.driver;
+  final TextEditingController _nameController = TextEditingController();
+  final TextEditingController _contactController = TextEditingController();
+  final TextEditingController _vehicleController = TextEditingController();
+  final TextEditingController _codeController = TextEditingController();
+  final TextEditingController _passwordController = TextEditingController();
 
-  String get roleName => isDriver ? 'Driver' : 'Student';
+  bool _obscureSecret = true;
+  bool _isLoading = false;
+  String? _errorMessage;
+
+  bool get _isDriver => widget.role == UserRole.driver;
+
+  String get _roleName => _isDriver ? 'Driver' : 'Student';
 
   @override
   void dispose() {
     _nameController.dispose();
-    _identifierController.dispose();
-    _passwordController.dispose();
-    _licenseController.dispose();
+    _contactController.dispose();
     _vehicleController.dispose();
+    _codeController.dispose();
+    _passwordController.dispose();
     super.dispose();
   }
 
-  String? validateRequired(String? value, String field) {
+  // VALIDATION
+
+  String? _required(String? value, String field) {
     if (value == null || value.trim().isEmpty) {
       return '$field is required';
     }
     return null;
   }
 
-  Widget buildField({
+  String? _validateName(String? value) {
+    final String? missing = _required(value, 'Full name');
+    if (missing != null) return missing;
+    if (value!.trim().length < 3) return 'Enter your full name';
+    return null;
+  }
+
+  String? _validateEmail(String? value) {
+    final String? missing = _required(value, 'Email');
+    if (missing != null) return missing;
+    if (!_emailPattern.hasMatch(value!.trim())) {
+      return 'Enter a valid email';
+    }
+    return null;
+  }
+
+  String? _validateEmailOrPhone(String? value) {
+    final String? missing = _required(value, 'Email or phone');
+    if (missing != null) return missing;
+
+    final String text = value!.trim();
+
+    if (_emailPattern.hasMatch(text) || _phonePattern.hasMatch(text)) {
+      return null;
+    }
+
+    return 'Enter a valid email or phone number';
+  }
+
+  String? _validateVehicle(String? value) {
+    final String? missing = _required(value, 'Vehicle registration');
+    if (missing != null) return missing;
+    if (value!.trim().length < 4) {
+      return 'Enter the full registration number';
+    }
+    return null;
+  }
+
+  String? _validateCode(String? value) {
+    final String? missing = _required(value, 'Driver code');
+    if (missing != null) return missing;
+    if (value!.trim().length < 4) {
+      return 'The driver code is too short';
+    }
+    return null;
+  }
+
+  String? _validatePassword(String? value) {
+    final String? missing = _required(value, 'Password');
+    if (missing != null) return missing;
+    if (value!.length < 6) return 'At least 6 characters';
+    return null;
+  }
+
+  // LOGIN
+
+  Future<void> _submit() async {
+    FocusScope.of(context).unfocus();
+
+    if (_isLoading) return;
+
+    final FormState? form = _formKey.currentState;
+    if (form == null) return;
+
+    // Skip validation only in Debug mode.
+    if (!_testLoginMode && !form.validate()) return;
+
+    final String enteredName = _nameController.text.trim();
+    final String enteredContact = _contactController.text.trim();
+    final String enteredVehicle = _vehicleController.text.trim();
+    final String enteredCode = _codeController.text.trim();
+
+    final AuthData data = AuthData(
+      role: widget.role,
+
+      fullName: enteredName.isEmpty
+          ? (_isDriver ? 'Test Driver' : 'Test Student')
+          : enteredName,
+
+      contact: enteredContact.isEmpty ? 'test@darb.local' : enteredContact,
+
+      vehicleRegistration: _isDriver
+          ? (enteredVehicle.isEmpty ? 'TEST-001' : enteredVehicle.toUpperCase())
+          : null,
+
+      driverCode: _isDriver
+          ? (enteredCode.isEmpty ? 'TEST-CODE' : enteredCode)
+          : null,
+
+      password: _isDriver
+          ? null
+          : (_passwordController.text.isEmpty
+                ? 'test1234'
+                : _passwordController.text),
+    );
+
+    final AuthSubmit? handler = widget.onSubmit;
+
+    // Do not send requests to the backend in Debug test mode.
+    if (!_testLoginMode && handler != null) {
+      setState(() {
+        _isLoading = true;
+        _errorMessage = null;
+      });
+
+      String? error;
+
+      try {
+        error = await handler(data);
+      } catch (_) {
+        error = 'Something went wrong. Please try again.';
+      }
+
+      if (!mounted) return;
+
+      setState(() => _isLoading = false);
+
+      if (error != null) {
+        setState(() => _errorMessage = error);
+        return;
+      }
+    }
+
+    _openHome(data);
+  }
+
+  // NAVIGATION
+
+  void _openHome(AuthData data) {
+    final Widget home = _isDriver
+        ? DriverHome(
+            driverName: data.fullName,
+            vehicleNumber: data.vehicleRegistration ?? '',
+          )
+        : StudentHome(studentName: data.fullName, contact: data.contact);
+
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => home),
+      (Route<dynamic> route) => false,
+    );
+  }
+
+  // INPUT FIELD
+
+  Widget _field({
     required String label,
     required IconData icon,
     required TextEditingController controller,
     required String? Function(String?) validator,
     TextInputType keyboardType = TextInputType.text,
+    TextInputAction action = TextInputAction.next,
+    TextCapitalization capitalization = TextCapitalization.none,
+    List<TextInputFormatter>? formatters,
     bool obscure = false,
     Widget? suffix,
+    Iterable<String>? autofillHints,
+    ValueChanged<String>? onSubmitted,
   }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 18),
       child: TextFormField(
         controller: controller,
         keyboardType: keyboardType,
+        textInputAction: action,
+        textCapitalization: capitalization,
+        inputFormatters: formatters,
         obscureText: obscure,
+        enableSuggestions: !obscure,
+        autocorrect: false,
+        autofillHints: autofillHints,
         validator: validator,
-        style: const TextStyle(color: Colors.white),
+        onFieldSubmitted: onSubmitted,
+        style: const TextStyle(color: AppColors.white),
         decoration: InputDecoration(
           labelText: label,
           labelStyle: const TextStyle(color: Colors.white70),
-          prefixIcon: Icon(icon, color: orange),
+          errorStyle: const TextStyle(color: AppColors.orange),
+          prefixIcon: Icon(icon, color: AppColors.orange),
           suffixIcon: suffix,
           filled: true,
-          fillColor: const Color(0xFF1C304F),
+          fillColor: AppColors.navyMid,
           border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
@@ -79,59 +270,85 @@ class _AuthScreenState extends State<AuthScreen> {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(12),
-            borderSide: const BorderSide(color: orange, width: 1.5),
+            borderSide: const BorderSide(color: AppColors.orange, width: 1.5),
+          ),
+          errorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppColors.orange),
+          ),
+          focusedErrorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(12),
+            borderSide: const BorderSide(color: AppColors.orange, width: 1.5),
           ),
         ),
       ),
     );
   }
 
-  void submitForm() {
-    if (!_formKey.currentState!.validate()) return;
+  // PASSWORD VISIBILITY
 
-    if (isDriver) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Driver demo access is not configured yet.'),
-        ),
-      );
-      return;
-    }
-
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const StudentHome()),
+  Widget _visibilityButton() {
+    return IconButton(
+      tooltip: _obscureSecret ? 'Show' : 'Hide',
+      onPressed: () {
+        setState(() {
+          _obscureSecret = !_obscureSecret;
+        });
+      },
+      icon: Icon(
+        _obscureSecret ? Icons.visibility_off : Icons.visibility,
+        color: Colors.white70,
+      ),
     );
   }
+
+  // UI
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: navy,
+      backgroundColor: AppColors.navy,
       appBar: AppBar(
-        backgroundColor: navy,
-        foregroundColor: Colors.white,
-        title: Text('$roleName Login'),
+        backgroundColor: AppColors.navy,
+        foregroundColor: AppColors.white,
+        title: Text('$_roleName Login'),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           padding: const EdgeInsets.all(24),
           child: Form(
             key: _formKey,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const SizedBox(height: 20),
+              children: <Widget>[
+                const SizedBox(height: 10),
 
-                const Icon(Icons.route, color: orange, size: 60),
+                Center(
+                  child: Container(
+                    width: 68,
+                    height: 68,
+                    decoration: BoxDecoration(
+                      color: AppColors.orange,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Icon(
+                      _isDriver
+                          ? Icons.directions_bus_rounded
+                          : Icons.school_rounded,
+                      color: AppColors.navy,
+                      size: 38,
+                    ),
+                  ),
+                ),
 
                 const SizedBox(height: 20),
 
                 Text(
-                  'Welcome $roleName',
+                  'Welcome $_roleName',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: AppColors.white,
                     fontSize: 26,
                     fontWeight: FontWeight.bold,
                   ),
@@ -145,76 +362,166 @@ class _AuthScreenState extends State<AuthScreen> {
                   style: TextStyle(color: Colors.white70, fontSize: 14),
                 ),
 
-                const SizedBox(height: 35),
-
-                buildField(
-                  label: 'Full Name',
-                  icon: Icons.person_outline,
-                  controller: _nameController,
-                  validator: (value) => validateRequired(value, 'Full Name'),
-                ),
-
-                buildField(
-                  label: 'Email or Phone Number',
-                  icon: Icons.contact_phone_outlined,
-                  controller: _identifierController,
-                  validator: (value) =>
-                      validateRequired(value, 'Email or Phone'),
-                ),
-
-                if (isDriver) ...[
-                  buildField(
-                    label: 'License Number',
-                    icon: Icons.credit_card,
-                    controller: _licenseController,
-                    validator: (value) =>
-                        validateRequired(value, 'License Number'),
-                  ),
-
-                  buildField(
-                    label: 'Vehicle Number',
-                    icon: Icons.directions_bus,
-                    controller: _vehicleController,
-                    validator: (value) =>
-                        validateRequired(value, 'Vehicle Number'),
+                if (_testLoginMode) ...<Widget>[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: AppColors.orange.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: AppColors.orange),
+                    ),
+                    child: const Text(
+                      'TEST MODE: Any login details are accepted.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.white, fontSize: 12),
+                    ),
                   ),
                 ],
 
-                buildField(
-                  label: 'Password',
-                  icon: Icons.lock_outline,
-                  controller: _passwordController,
-                  obscure: obscurePassword,
-                  validator: (value) => validateRequired(value, 'Password'),
-                  suffix: IconButton(
-                    onPressed: () {
-                      setState(() {
-                        obscurePassword = !obscurePassword;
-                      });
-                    },
-                    icon: Icon(
-                      obscurePassword ? Icons.visibility_off : Icons.visibility,
-                      color: Colors.white70,
-                    ),
-                  ),
+                const SizedBox(height: 32),
+
+                _field(
+                  label: 'Full Name',
+                  icon: Icons.person_outline,
+                  controller: _nameController,
+                  capitalization: TextCapitalization.words,
+                  autofillHints: const <String>[AutofillHints.name],
+                  validator: _validateName,
                 ),
 
-                const SizedBox(height: 15),
+                if (_isDriver) ...<Widget>[
+                  _field(
+                    label: 'Email',
+                    icon: Icons.email_outlined,
+                    controller: _contactController,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const <String>[AutofillHints.email],
+                    validator: _validateEmail,
+                  ),
+
+                  _field(
+                    label: 'Vehicle Registration',
+                    icon: Icons.directions_bus_rounded,
+                    controller: _vehicleController,
+                    capitalization: TextCapitalization.characters,
+                    formatters: <TextInputFormatter>[
+                      FilteringTextInputFormatter.allow(
+                        RegExp(r'[A-Za-z0-9 \-]'),
+                      ),
+                      TextInputFormatter.withFunction((
+                        TextEditingValue oldValue,
+                        TextEditingValue newValue,
+                      ) {
+                        return newValue.copyWith(
+                          text: newValue.text.toUpperCase(),
+                        );
+                      }),
+                    ],
+                    validator: _validateVehicle,
+                  ),
+
+                  _field(
+                    label: 'Driver Code',
+                    icon: Icons.vpn_key_outlined,
+                    controller: _codeController,
+                    obscure: _obscureSecret,
+                    action: TextInputAction.done,
+                    suffix: _visibilityButton(),
+                    validator: _validateCode,
+                    onSubmitted: (_) => _submit(),
+                  ),
+                ] else ...<Widget>[
+                  _field(
+                    label: 'Email or Phone Number',
+                    icon: Icons.contact_phone_outlined,
+                    controller: _contactController,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const <String>[
+                      AutofillHints.email,
+                      AutofillHints.telephoneNumber,
+                    ],
+                    validator: _validateEmailOrPhone,
+                  ),
+
+                  _field(
+                    label: 'Password',
+                    icon: Icons.lock_outline,
+                    controller: _passwordController,
+                    obscure: _obscureSecret,
+                    action: TextInputAction.done,
+                    suffix: _visibilityButton(),
+                    validator: _validatePassword,
+                    onSubmitted: (_) => _submit(),
+                  ),
+                ],
+
+                if (_errorMessage != null) ...<Widget>[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: AppColors.orange.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.orange),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        const Icon(
+                          Icons.error_outline_rounded,
+                          color: AppColors.orange,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _errorMessage!,
+                            style: const TextStyle(
+                              color: AppColors.white,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                const SizedBox(height: 6),
 
                 ElevatedButton(
-                  onPressed: submitForm,
+                  onPressed: _isLoading ? null : _submit,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: orange,
-                    foregroundColor: navy,
+                    backgroundColor: AppColors.orange,
+                    foregroundColor: AppColors.navy,
+                    disabledBackgroundColor: AppColors.orange.withValues(
+                      alpha: 0.5,
+                    ),
+                    elevation: 0,
                     padding: const EdgeInsets.symmetric(vertical: 17),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  child: const Text(
-                    'Login',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
-                  ),
+                  child: _isLoading
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: AppColors.navy,
+                          ),
+                        )
+                      : const Text(
+                          'Login',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                 ),
               ],
             ),

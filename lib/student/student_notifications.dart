@@ -1,124 +1,232 @@
 import 'package:flutter/material.dart';
+import 'package:darb/app_colors.dart';
+
+enum StudentNotificationType { approaching, delay, cancellation, info }
+
+/// A notification coming from the backend.
+class StudentNotification {
+  const StudentNotification({
+    required this.id,
+    required this.title,
+    required this.message,
+    required this.time,
+    this.type = StudentNotificationType.info,
+    this.isRead = false,
+  });
+
+  final String id;
+  final String title;
+  final String message;
+  final DateTime time;
+  final StudentNotificationType type;
+  final bool isRead;
+}
 
 class StudentNotificationsScreen extends StatelessWidget {
-  const StudentNotificationsScreen({super.key});
+  const StudentNotificationsScreen({
+    super.key,
+    this.notifications = const <StudentNotification>[],
+    this.onTap,
+  });
 
-  static const Color navy = Color(0xFF101D35);
-  static const Color orange = Color(0xFFFF8A24);
-  static const Color coldBlue = Color(0xFF4DA3D9);
-  static const Color background = Color(0xFFF5F8FC);
-  static const Color secondaryText = Color(0xFF8492A6);
+  final List<StudentNotification> notifications;
+  final ValueChanged<StudentNotification>? onTap;
 
   @override
   Widget build(BuildContext context) {
-    // No notifications are available yet.
-    // Real notifications will be loaded from the API later.
-
-    const int unreadCount = 0;
+    final int unread = notifications
+        .where((StudentNotification n) => !n.isRead)
+        .length;
 
     return Container(
-      color: background,
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(22, 24, 22, 18),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Notifications',
-                          style: TextStyle(
-                            color: navy,
-                            fontSize: 25,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.5,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Stay updated with your transport',
-                          style: TextStyle(color: secondaryText, fontSize: 13),
-                        ),
-                      ],
+      color: AppColors.background,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 14),
+            child: Row(
+              children: <Widget>[
+                const Expanded(
+                  child: Text(
+                    'Stay updated with your transport',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontSize: 13,
                     ),
                   ),
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(15),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: unread > 0
+                        ? AppColors.orange.withValues(alpha: 0.14)
+                        : AppColors.lightBlue.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    unread > 0 ? '$unread new' : 'All read',
+                    style: TextStyle(
+                      color: unread > 0
+                          ? AppColors.orange
+                          : AppColors.lightBlue,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
                     ),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        const Icon(
-                          Icons.notifications_none_rounded,
-                          color: navy,
-                          size: 26,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: notifications.isEmpty
+                ? const _EmptyNotificationsState()
+                : ListView.separated(
+                    padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                    itemCount: notifications.length,
+                    separatorBuilder: (BuildContext context, int index) =>
+                        const SizedBox(height: 10),
+                    itemBuilder: (BuildContext context, int i) {
+                      final StudentNotification item = notifications[i];
+                      return _NotificationTile(
+                        item: item,
+                        onTap: onTap == null ? null : () => onTap!(item),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _NotificationTile extends StatelessWidget {
+  const _NotificationTile({required this.item, this.onTap});
+
+  final StudentNotification item;
+  final VoidCallback? onTap;
+
+  IconData get _icon {
+    switch (item.type) {
+      case StudentNotificationType.approaching:
+        return Icons.directions_bus_rounded;
+      case StudentNotificationType.delay:
+        return Icons.schedule_rounded;
+      case StudentNotificationType.cancellation:
+        return Icons.cancel_outlined;
+      case StudentNotificationType.info:
+        return Icons.info_outline_rounded;
+    }
+  }
+
+  Color get _color {
+    switch (item.type) {
+      case StudentNotificationType.approaching:
+        return AppColors.lightBlue;
+      case StudentNotificationType.delay:
+        return AppColors.orange;
+      case StudentNotificationType.cancellation:
+        return AppColors.navy;
+      case StudentNotificationType.info:
+        return AppColors.lightBlue;
+    }
+  }
+
+  String get _timeText {
+    final Duration diff = DateTime.now().difference(item.time);
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inMinutes < 60) return '${diff.inMinutes} min ago';
+    if (diff.inHours < 24) return '${diff.inHours} h ago';
+    return '${diff.inDays} d ago';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: item.isRead
+                  ? AppColors.border
+                  : AppColors.orange.withValues(alpha: 0.45),
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: _color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(_icon, color: _color, size: 22),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            item.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppColors.navy,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
                         ),
-                        if (unreadCount > 0)
-                          Positioned(
-                            top: 8,
-                            right: 8,
-                            child: Container(
-                              width: 9,
-                              height: 9,
-                              decoration: const BoxDecoration(
-                                color: orange,
-                                shape: BoxShape.circle,
-                              ),
+                        if (!item.isRead)
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: AppColors.orange,
+                              shape: BoxShape.circle,
                             ),
                           ),
                       ],
                     ),
-                  ),
-                ],
-              ),
-            ),
-
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 22),
-              child: Row(
-                children: [
-                  const Text(
-                    'All notifications',
-                    style: TextStyle(
-                      color: navy,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(width: 9),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 4,
-                    ),
-                    decoration: BoxDecoration(
-                      color: coldBlue.withOpacity(0.12),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      '$unreadCount',
+                    const SizedBox(height: 4),
+                    Text(
+                      item.message,
                       style: const TextStyle(
-                        color: coldBlue,
+                        color: AppColors.textSecondary,
                         fontSize: 12,
-                        fontWeight: FontWeight.bold,
+                        height: 1.4,
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 6),
+                    Text(
+                      _timeText,
+                      style: TextStyle(
+                        color: AppColors.navy.withValues(alpha: 0.45),
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-
-            const Expanded(child: _EmptyNotificationsState()),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -128,9 +236,6 @@ class StudentNotificationsScreen extends StatelessWidget {
 class _EmptyNotificationsState extends StatelessWidget {
   const _EmptyNotificationsState();
 
-  static const Color navy = Color(0xFF101D35);
-  static const Color coldBlue = Color(0xFF4DA3D9);
-
   @override
   Widget build(BuildContext context) {
     return Center(
@@ -138,38 +243,38 @@ class _EmptyNotificationsState extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 35),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
-          children: [
+          children: <Widget>[
             Container(
-              width: 145,
-              height: 145,
-              decoration: BoxDecoration(
-                color: const Color(0xFFEAF4FB),
+              width: 140,
+              height: 140,
+              decoration: const BoxDecoration(
+                color: AppColors.surfaceTint,
                 shape: BoxShape.circle,
               ),
               child: Stack(
                 alignment: Alignment.center,
-                children: [
+                children: <Widget>[
                   Container(
-                    width: 105,
-                    height: 105,
+                    width: 100,
+                    height: 100,
                     decoration: const BoxDecoration(
-                      color: Colors.white,
+                      color: AppColors.white,
                       shape: BoxShape.circle,
                     ),
                   ),
                   const Icon(
                     Icons.notifications_none_rounded,
-                    size: 58,
-                    color: coldBlue,
+                    size: 56,
+                    color: AppColors.lightBlue,
                   ),
                   Positioned(
-                    top: 37,
-                    right: 35,
+                    top: 36,
+                    right: 34,
                     child: Container(
                       width: 13,
                       height: 13,
                       decoration: const BoxDecoration(
-                        color: Color(0xFFFF8A24),
+                        color: AppColors.orange,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -177,28 +282,23 @@ class _EmptyNotificationsState extends StatelessWidget {
                 ],
               ),
             ),
-
-            const SizedBox(height: 28),
-
+            const SizedBox(height: 26),
             const Text(
               'You’re all caught up!',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: navy,
+                color: AppColors.navy,
                 fontSize: 20,
                 fontWeight: FontWeight.w800,
               ),
             ),
-
             const SizedBox(height: 10),
-
             const Text(
               'No notifications right now.\n'
-              'We’ll let you know when there are '
-              'updates about your transport.',
+              'We’ll let you know when there are updates about your transport.',
               textAlign: TextAlign.center,
               style: TextStyle(
-                color: Color(0xFF8492A6),
+                color: AppColors.textSecondary,
                 fontSize: 14,
                 height: 1.7,
               ),
