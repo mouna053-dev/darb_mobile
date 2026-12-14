@@ -1,12 +1,14 @@
+import 'package:darb/api/api_client.dart';
+import 'package:darb/api/auth_service.dart';
+import 'package:darb/app_colors.dart';
 import 'package:darb/driver/driver_home.dart';
-import 'package:darb/student/student_home.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:darb/student/student_root.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:darb/app_colors.dart';
 
 enum UserRole { student, driver }
 
+/// Data collected by the driver sign-in form.
 class AuthData {
   const AuthData({
     required this.role,
@@ -25,12 +27,15 @@ class AuthData {
   final String? password;
 }
 
+/// Driver backend sign-in. Return null on success, or an error message.
 typedef AuthSubmit = Future<String?> Function(AuthData data);
 
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, required this.role, this.onSubmit});
 
   final UserRole role;
+
+  /// Driver only. When null, the driver is let in directly (no backend yet).
   final AuthSubmit? onSubmit;
 
   @override
@@ -38,157 +43,194 @@ class AuthScreen extends StatefulWidget {
 }
 
 class _AuthScreenState extends State<AuthScreen> {
-  // Test mode works only in Debug builds.
-  static const bool _testLoginMode = kDebugMode;
-
   static final RegExp _emailPattern = RegExp(
     r'^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$',
   );
-
   static final RegExp _phonePattern = RegExp(r'^\+?[0-9 ]{8,15}$');
+
+  static const Set<String> _knownFields = <String>{
+    'full_name',
+    'email',
+    'phone_number',
+    'password',
+  };
 
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _contactController = TextEditingController();
+  final TextEditingController _emailController = TextEditingController();
+  final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _vehicleController = TextEditingController();
   final TextEditingController _codeController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
 
+  final Map<String, String> _serverErrors = <String, String>{};
+
+  bool _registering = false;
   bool _obscureSecret = true;
   bool _isLoading = false;
   String? _errorMessage;
 
   bool get _isDriver => widget.role == UserRole.driver;
-
   String get _roleName => _isDriver ? 'Driver' : 'Student';
 
   @override
   void dispose() {
     _nameController.dispose();
-    _contactController.dispose();
+    _emailController.dispose();
+    _phoneController.dispose();
     _vehicleController.dispose();
     _codeController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
 
-  // VALIDATION
+  // ---------------------------------------------------------------------------
+  // Validation
+  // ---------------------------------------------------------------------------
 
   String? _required(String? value, String field) {
-    if (value == null || value.trim().isEmpty) {
-      return '$field is required';
-    }
+    if (value == null || value.trim().isEmpty) return '$field is required';
     return null;
   }
 
   String? _validateName(String? value) {
     final String? missing = _required(value, 'Full name');
     if (missing != null) return missing;
-    if (value!.trim().length < 3) return 'Enter your full name';
+    final int length = value!.trim().length;
+    if (length < 5 || length > 100) {
+      return 'Full name must be 5 to 100 characters';
+    }
     return null;
   }
 
   String? _validateEmail(String? value) {
     final String? missing = _required(value, 'Email');
     if (missing != null) return missing;
-    if (!_emailPattern.hasMatch(value!.trim())) {
-      return 'Enter a valid email';
-    }
+    if (!_emailPattern.hasMatch(value!.trim())) return 'Enter a valid email';
     return null;
   }
 
-  String? _validateEmailOrPhone(String? value) {
-    final String? missing = _required(value, 'Email or phone');
+  String? _validatePhone(String? value) {
+    final String? missing = _required(value, 'Phone number');
     if (missing != null) return missing;
-
-    final String text = value!.trim();
-
-    if (_emailPattern.hasMatch(text) || _phonePattern.hasMatch(text)) {
-      return null;
+    if (!_phonePattern.hasMatch(value!.trim())) {
+      return 'Enter a valid phone number';
     }
-
-    return 'Enter a valid email or phone number';
+    return null;
   }
 
   String? _validateVehicle(String? value) {
     final String? missing = _required(value, 'Vehicle registration');
     if (missing != null) return missing;
-    if (value!.trim().length < 4) {
-      return 'Enter the full registration number';
-    }
+    if (value!.trim().length < 4) return 'Enter the full registration number';
     return null;
   }
 
   String? _validateCode(String? value) {
     final String? missing = _required(value, 'Driver code');
     if (missing != null) return missing;
-    if (value!.trim().length < 4) {
-      return 'The driver code is too short';
+    if (value!.trim().length < 4) return 'The driver code is too short';
+    return null;
+  }
+
+  /// Login accepts any non-empty password (the server decides). Registration
+  /// enforces the backend rule: 8+ characters with a letter and a digit.
+  String? _validatePassword(String? value) {
+    final String? missing = _required(value, 'Password');
+    if (missing != null) return missing;
+    if (!_registering) return null;
+    final String text = value!;
+    if (text.length < 8) return 'At least 8 characters';
+    if (!RegExp(r'[A-Za-z]').hasMatch(text) ||
+        !RegExp(r'[0-9]').hasMatch(text)) {
+      return 'Use at least one letter and one number';
     }
     return null;
   }
 
-  String? _validatePassword(String? value) {
-    final String? missing = _required(value, 'Password');
-    if (missing != null) return missing;
-    if (value!.length < 6) return 'At least 6 characters';
-    return null;
-  }
-
-  // LOGIN
+  // ---------------------------------------------------------------------------
+  // Submit
+  // ---------------------------------------------------------------------------
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
-
     if (_isLoading) return;
 
     final FormState? form = _formKey.currentState;
-    if (form == null) return;
+    if (form == null || !form.validate()) return;
 
-    // Skip validation only in Debug mode.
-    if (!_testLoginMode && !form.validate()) return;
+    if (_isDriver) {
+      await _submitDriver();
+    } else {
+      await _submitStudent();
+    }
+  }
 
-    final String enteredName = _nameController.text.trim();
-    final String enteredContact = _contactController.text.trim();
-    final String enteredVehicle = _vehicleController.text.trim();
-    final String enteredCode = _codeController.text.trim();
+  Future<void> _submitStudent() async {
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+      _serverErrors.clear();
+    });
 
+    try {
+      final AuthUser user = _registering
+          ? await AuthService.instance.register(
+              fullName: _nameController.text.trim(),
+              email: _emailController.text.trim(),
+              phone: _phoneController.text.trim(),
+              password: _passwordController.text,
+            )
+          : await AuthService.instance.login(
+              email: _emailController.text.trim(),
+              password: _passwordController.text,
+            );
+
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(builder: (_) => StudentRoot(user: user)),
+        (Route<dynamic> route) => false,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      final bool shownUnderFields = e.fieldErrors.keys.any(
+        _knownFields.contains,
+      );
+
+      setState(() {
+        _isLoading = false;
+        _serverErrors.addAll(e.fieldErrors);
+        _errorMessage = shownUnderFields ? null : e.message;
+      });
+      if (shownUnderFields) _formKey.currentState?.validate();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _errorMessage = 'Something went wrong. Please try again.';
+      });
+    }
+  }
+
+  Future<void> _submitDriver() async {
     final AuthData data = AuthData(
-      role: widget.role,
-
-      fullName: enteredName.isEmpty
-          ? (_isDriver ? 'Test Driver' : 'Test Student')
-          : enteredName,
-
-      contact: enteredContact.isEmpty ? 'test@darb.local' : enteredContact,
-
-      vehicleRegistration: _isDriver
-          ? (enteredVehicle.isEmpty ? 'TEST-001' : enteredVehicle.toUpperCase())
-          : null,
-
-      driverCode: _isDriver
-          ? (enteredCode.isEmpty ? 'TEST-CODE' : enteredCode)
-          : null,
-
-      password: _isDriver
-          ? null
-          : (_passwordController.text.isEmpty
-                ? 'test1234'
-                : _passwordController.text),
+      role: UserRole.driver,
+      fullName: _nameController.text.trim(),
+      contact: _emailController.text.trim(),
+      vehicleRegistration: _vehicleController.text.trim().toUpperCase(),
+      driverCode: _codeController.text.trim(),
     );
 
     final AuthSubmit? handler = widget.onSubmit;
 
-    // Do not send requests to the backend in Debug test mode.
-    if (!_testLoginMode && handler != null) {
+    if (handler != null) {
       setState(() {
         _isLoading = true;
         _errorMessage = null;
       });
 
       String? error;
-
       try {
         error = await handler(data);
       } catch (_) {
@@ -196,7 +238,6 @@ class _AuthScreenState extends State<AuthScreen> {
       }
 
       if (!mounted) return;
-
       setState(() => _isLoading = false);
 
       if (error != null) {
@@ -205,32 +246,38 @@ class _AuthScreenState extends State<AuthScreen> {
       }
     }
 
-    _openHome(data);
-  }
-
-  // NAVIGATION
-
-  void _openHome(AuthData data) {
-    final Widget home = _isDriver
-        ? DriverHome(
-            driverName: data.fullName,
-            vehicleNumber: data.vehicleRegistration ?? '',
-          )
-        : StudentHome(studentName: data.fullName, contact: data.contact);
-
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute<void>(builder: (_) => home),
+      MaterialPageRoute<void>(
+        builder: (_) => DriverHome(
+          driverName: data.fullName,
+          vehicleNumber: data.vehicleRegistration ?? '',
+          email: data.contact,
+        ),
+      ),
       (Route<dynamic> route) => false,
     );
   }
 
-  // INPUT FIELD
+  void _toggleMode() {
+    setState(() {
+      _registering = !_registering;
+      _errorMessage = null;
+      _serverErrors.clear();
+    });
+    _formKey.currentState?.reset();
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI
+  // ---------------------------------------------------------------------------
 
   Widget _field({
     required String label,
     required IconData icon,
     required TextEditingController controller,
     required String? Function(String?) validator,
+    String? serverKey,
     TextInputType keyboardType = TextInputType.text,
     TextInputAction action = TextInputAction.next,
     TextCapitalization capitalization = TextCapitalization.none,
@@ -252,13 +299,20 @@ class _AuthScreenState extends State<AuthScreen> {
         enableSuggestions: !obscure,
         autocorrect: false,
         autofillHints: autofillHints,
-        validator: validator,
+        autovalidateMode: AutovalidateMode.onUserInteraction,
+        validator: (String? value) =>
+            validator(value) ??
+            (serverKey == null ? null : _serverErrors[serverKey]),
+        onChanged: (_) {
+          if (serverKey != null) _serverErrors.remove(serverKey);
+        },
         onFieldSubmitted: onSubmitted,
         style: const TextStyle(color: AppColors.white),
         decoration: InputDecoration(
           labelText: label,
           labelStyle: const TextStyle(color: Colors.white70),
           errorStyle: const TextStyle(color: AppColors.orange),
+          errorMaxLines: 3,
           prefixIcon: Icon(icon, color: AppColors.orange),
           suffixIcon: suffix,
           filled: true,
@@ -285,16 +339,10 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  // PASSWORD VISIBILITY
-
   Widget _visibilityButton() {
     return IconButton(
       tooltip: _obscureSecret ? 'Show' : 'Hide',
-      onPressed: () {
-        setState(() {
-          _obscureSecret = !_obscureSecret;
-        });
-      },
+      onPressed: () => setState(() => _obscureSecret = !_obscureSecret),
       icon: Icon(
         _obscureSecret ? Icons.visibility_off : Icons.visibility,
         color: Colors.white70,
@@ -302,16 +350,109 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
-  // UI
+  List<Widget> _driverFields() {
+    return <Widget>[
+      _field(
+        label: 'Full Name',
+        icon: Icons.person_outline,
+        controller: _nameController,
+        capitalization: TextCapitalization.words,
+        autofillHints: const <String>[AutofillHints.name],
+        validator: _validateName,
+      ),
+      _field(
+        label: 'Email',
+        icon: Icons.email_outlined,
+        controller: _emailController,
+        keyboardType: TextInputType.emailAddress,
+        autofillHints: const <String>[AutofillHints.email],
+        validator: _validateEmail,
+      ),
+      _field(
+        label: 'Vehicle Registration',
+        icon: Icons.directions_bus_rounded,
+        controller: _vehicleController,
+        capitalization: TextCapitalization.characters,
+        formatters: <TextInputFormatter>[
+          FilteringTextInputFormatter.allow(RegExp(r'[A-Za-z0-9 \-]')),
+          TextInputFormatter.withFunction(
+            (TextEditingValue oldValue, TextEditingValue newValue) =>
+                newValue.copyWith(text: newValue.text.toUpperCase()),
+          ),
+        ],
+        validator: _validateVehicle,
+      ),
+      _field(
+        label: 'Driver Code',
+        icon: Icons.vpn_key_outlined,
+        controller: _codeController,
+        obscure: _obscureSecret,
+        action: TextInputAction.done,
+        suffix: _visibilityButton(),
+        validator: _validateCode,
+        onSubmitted: (_) => _submit(),
+      ),
+    ];
+  }
+
+  List<Widget> _studentFields() {
+    return <Widget>[
+      if (_registering)
+        _field(
+          label: 'Full Name',
+          icon: Icons.person_outline,
+          controller: _nameController,
+          serverKey: 'full_name',
+          capitalization: TextCapitalization.words,
+          autofillHints: const <String>[AutofillHints.name],
+          validator: _validateName,
+        ),
+      _field(
+        label: 'Email',
+        icon: Icons.email_outlined,
+        controller: _emailController,
+        serverKey: 'email',
+        keyboardType: TextInputType.emailAddress,
+        autofillHints: const <String>[AutofillHints.email],
+        validator: _validateEmail,
+      ),
+      if (_registering)
+        _field(
+          label: 'Phone Number',
+          icon: Icons.phone_outlined,
+          controller: _phoneController,
+          serverKey: 'phone_number',
+          keyboardType: TextInputType.phone,
+          autofillHints: const <String>[AutofillHints.telephoneNumber],
+          validator: _validatePhone,
+        ),
+      _field(
+        label: 'Password',
+        icon: Icons.lock_outline,
+        controller: _passwordController,
+        serverKey: 'password',
+        obscure: _obscureSecret,
+        action: TextInputAction.done,
+        suffix: _visibilityButton(),
+        autofillHints: _registering
+            ? const <String>[AutofillHints.newPassword]
+            : const <String>[AutofillHints.password],
+        validator: _validatePassword,
+        onSubmitted: (_) => _submit(),
+      ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
+    final bool createMode = !_isDriver && _registering;
+
     return Scaffold(
       backgroundColor: AppColors.navy,
       appBar: AppBar(
         backgroundColor: AppColors.navy,
         foregroundColor: AppColors.white,
-        title: Text('$_roleName Login'),
+        title: Text(createMode ? '$_roleName Sign up' : '$_roleName Login'),
       ),
       body: SafeArea(
         child: SingleChildScrollView(
@@ -323,7 +464,6 @@ class _AuthScreenState extends State<AuthScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: <Widget>[
                 const SizedBox(height: 10),
-
                 Center(
                   child: Container(
                     width: 68,
@@ -341,11 +481,9 @@ class _AuthScreenState extends State<AuthScreen> {
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 20),
-
                 Text(
-                  'Welcome $_roleName',
+                  createMode ? 'Create your account' : 'Welcome $_roleName',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     color: AppColors.white,
@@ -353,110 +491,17 @@ class _AuthScreenState extends State<AuthScreen> {
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-
                 const SizedBox(height: 10),
-
-                const Text(
-                  'Enter your information to continue',
+                Text(
+                  createMode
+                      ? 'Fill in your information to get started'
+                      : 'Enter your information to continue',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white70, fontSize: 14),
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
                 ),
-
-                if (_testLoginMode) ...<Widget>[
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AppColors.orange.withValues(alpha: 0.14),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppColors.orange),
-                    ),
-                    child: const Text(
-                      'TEST MODE: Any login details are accepted.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.white, fontSize: 12),
-                    ),
-                  ),
-                ],
-
                 const SizedBox(height: 32),
-
-                _field(
-                  label: 'Full Name',
-                  icon: Icons.person_outline,
-                  controller: _nameController,
-                  capitalization: TextCapitalization.words,
-                  autofillHints: const <String>[AutofillHints.name],
-                  validator: _validateName,
-                ),
-
-                if (_isDriver) ...<Widget>[
-                  _field(
-                    label: 'Email',
-                    icon: Icons.email_outlined,
-                    controller: _contactController,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const <String>[AutofillHints.email],
-                    validator: _validateEmail,
-                  ),
-
-                  _field(
-                    label: 'Vehicle Registration',
-                    icon: Icons.directions_bus_rounded,
-                    controller: _vehicleController,
-                    capitalization: TextCapitalization.characters,
-                    formatters: <TextInputFormatter>[
-                      FilteringTextInputFormatter.allow(
-                        RegExp(r'[A-Za-z0-9 \-]'),
-                      ),
-                      TextInputFormatter.withFunction((
-                        TextEditingValue oldValue,
-                        TextEditingValue newValue,
-                      ) {
-                        return newValue.copyWith(
-                          text: newValue.text.toUpperCase(),
-                        );
-                      }),
-                    ],
-                    validator: _validateVehicle,
-                  ),
-
-                  _field(
-                    label: 'Driver Code',
-                    icon: Icons.vpn_key_outlined,
-                    controller: _codeController,
-                    obscure: _obscureSecret,
-                    action: TextInputAction.done,
-                    suffix: _visibilityButton(),
-                    validator: _validateCode,
-                    onSubmitted: (_) => _submit(),
-                  ),
-                ] else ...<Widget>[
-                  _field(
-                    label: 'Email or Phone Number',
-                    icon: Icons.contact_phone_outlined,
-                    controller: _contactController,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const <String>[
-                      AutofillHints.email,
-                      AutofillHints.telephoneNumber,
-                    ],
-                    validator: _validateEmailOrPhone,
-                  ),
-
-                  _field(
-                    label: 'Password',
-                    icon: Icons.lock_outline,
-                    controller: _passwordController,
-                    obscure: _obscureSecret,
-                    action: TextInputAction.done,
-                    suffix: _visibilityButton(),
-                    validator: _validatePassword,
-                    onSubmitted: (_) => _submit(),
-                  ),
-                ],
-
-                if (_errorMessage != null) ...<Widget>[
+                ..._isDriver ? _driverFields() : _studentFields(),
+                if (_errorMessage != null)
                   Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 14,
@@ -488,10 +533,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       ],
                     ),
                   ),
-                ],
-
                 const SizedBox(height: 6),
-
                 ElevatedButton(
                   onPressed: _isLoading ? null : _submit,
                   style: ElevatedButton.styleFrom(
@@ -515,14 +557,24 @@ class _AuthScreenState extends State<AuthScreen> {
                             color: AppColors.navy,
                           ),
                         )
-                      : const Text(
-                          'Login',
-                          style: TextStyle(
+                      : Text(
+                          createMode ? 'Create account' : 'Login',
+                          style: const TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                 ),
+                if (!_isDriver)
+                  TextButton(
+                    onPressed: _isLoading ? null : _toggleMode,
+                    child: Text(
+                      createMode
+                          ? 'Already have an account? Login'
+                          : 'New here? Create an account',
+                      style: const TextStyle(color: Colors.white70),
+                    ),
+                  ),
               ],
             ),
           ),

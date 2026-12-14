@@ -353,4 +353,15 @@ class BackendRoute {
     }
     return true;
   }
+
+  /// A selectable bus line (shown in the line picker).
+}
+
+/// A selectable bus line (shown in the line picker).
+class LineOption {
+  const LineOption({required this.key, required this.label, this.subtitle});
+
+  final String key;
+  final String label;
+  final String? subtitle;
 }

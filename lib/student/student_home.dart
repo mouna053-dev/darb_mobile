@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
-import 'package:latlong2/latlong.dart';
 import 'package:darb/app_colors.dart';
 import 'package:darb/bus_core.dart';
+import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
+
 import 'student_map_screen.dart';
 import 'student_notifications.dart';
 import 'student_profile.dart';
@@ -17,6 +18,9 @@ class StudentHome extends StatefulWidget {
     this.returnRoute,
     this.busPosition,
     this.busReturning = false,
+    this.lines = const <LineOption>[],
+    this.selectedLineKey,
+    this.onSelectLine,
     this.notifications = const <StudentNotification>[],
     this.onNotificationTap,
     this.onLogout,
@@ -40,6 +44,11 @@ class StudentHome extends StatefulWidget {
 
   /// True when the bus is currently on its return trip.
   final bool busReturning;
+
+  /// Bus lines the student can choose from (from the backend).
+  final List<LineOption> lines;
+  final String? selectedLineKey;
+  final ValueChanged<String>? onSelectLine;
 
   final List<StudentNotification> notifications;
   final ValueChanged<StudentNotification>? onNotificationTap;
@@ -81,6 +90,73 @@ class _StudentHomeState extends State<StudentHome> {
     final String name = (widget.studentName ?? '').trim();
     if (name.isEmpty) return 'Student';
     return name.split(' ').first;
+  }
+
+  Future<void> _pickLine() async {
+    final ValueChanged<String>? onSelect = widget.onSelectLine;
+    if (onSelect == null || widget.lines.isEmpty) return;
+
+    final String? key = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: AppColors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (BuildContext sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 20, 20, 8),
+                child: Text(
+                  'Choose a bus line',
+                  style: TextStyle(
+                    color: AppColors.navy,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: <Widget>[
+                    for (final LineOption line in widget.lines)
+                      ListTile(
+                        leading: const Icon(
+                          Icons.alt_route_rounded,
+                          color: AppColors.lightBlue,
+                        ),
+                        title: Text(
+                          line.label,
+                          style: const TextStyle(
+                            color: AppColors.navy,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: line.subtitle == null
+                            ? null
+                            : Text(line.subtitle!),
+                        trailing: line.key == widget.selectedLineKey
+                            ? const Icon(
+                                Icons.check_circle_rounded,
+                                color: AppColors.orange,
+                              )
+                            : null,
+                        onTap: () => Navigator.pop(sheetContext, line.key),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (key != null && key != widget.selectedLineKey) onSelect(key);
   }
 
   @override
@@ -156,6 +232,12 @@ class _StudentHomeState extends State<StudentHome> {
           ],
         ),
         actions: <Widget>[
+          if (widget.lines.length > 1)
+            IconButton(
+              tooltip: 'Bus lines',
+              onPressed: _pickLine,
+              icon: const Icon(Icons.alt_route_rounded, size: 25),
+            ),
           IconButton(
             tooltip: 'Notifications',
             onPressed: () => _openTab(_alertsTab),
